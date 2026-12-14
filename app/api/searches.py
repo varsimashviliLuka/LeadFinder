@@ -31,7 +31,7 @@ search_create_model = ns.model(
         "area_shape": fields.String(
             default=search_area.AREA_CIRCLE,
             enum=list(search_area.AREA_SHAPES),
-            description="circle, rectangle, or polygon (freehand draw)",
+            description="circle, rectangle, or polygon (click points on the map)",
         ),
         "south": fields.Float(description="Rectangle / polygon south edge"),
         "west": fields.Float(description="Rectangle / polygon west edge"),

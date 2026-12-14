@@ -113,7 +113,7 @@ def test_search_area_polygon():
     assert search_area.contains(
         41.711, 44.761, shape="polygon", latitude=41.71, longitude=44.76, radius_m=1000, polygon=ring
     )
-    assert "drawn area" in search_area.area_description("polygon", 1000, polygon=ring)
+    assert "polygon" in search_area.area_description("polygon", 1000, polygon=ring)
 
 
 def test_build_business():

@@ -36,7 +36,7 @@ class SearchJob(db.Model):
     west = db.Column(db.Float)
     north = db.Column(db.Float)
     east = db.Column(db.Float)
-    # Closed ring of [lat, lng] points for freehand draw mode.
+    # Closed ring of [lat, lng] points for polygon mode.
     polygon = db.Column(db.JSON)
     max_results = db.Column(db.Integer, nullable=False, default=50)
 

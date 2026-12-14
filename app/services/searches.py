@@ -68,7 +68,7 @@ def _area_fields(payload, config):
     if shape == search_area.AREA_POLYGON:
         ring, south, west, north, east = search_area.normalize_polygon(payload.get("polygon"))
         radius_m = search_area.covering_radius_m(south, west, north, east)
-        _check_covering_radius(radius_m, radius_low, radius_high, "Drawn shape")
+        _check_covering_radius(radius_m, radius_low, radius_high, "Polygon")
         return {
             "location_text": location_text,
             "latitude": (south + north) / 2,

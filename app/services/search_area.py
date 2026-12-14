@@ -1,4 +1,4 @@
-"""Circle, rectangle and freehand-polygon search areas for Google Maps jobs."""
+"""Circle, rectangle and polygon search areas for Google Maps jobs."""
 
 import math
 
@@ -64,12 +64,12 @@ def _point_pair(raw):
 
 
 def normalize_polygon(raw):
-    """Validate a freehand ring; return (ring, south, west, north, east).
+    """Validate a polygon ring; return (ring, south, west, north, east).
 
     ring is a closed list of [lat, lng] (first point repeated at the end).
     """
     if not isinstance(raw, (list, tuple)) or len(raw) < MIN_POLYGON_POINTS:
-        raise ValueError(f"Draw a shape with at least {MIN_POLYGON_POINTS} points")
+        raise ValueError(f"Place at least {MIN_POLYGON_POINTS} points to form a polygon")
     points = [_point_pair(p) for p in raw]
     # Drop consecutive duplicates.
     cleaned = [points[0]]
@@ -79,16 +79,16 @@ def normalize_polygon(raw):
     if len(cleaned) >= 2 and cleaned[0] == cleaned[-1]:
         cleaned = cleaned[:-1]
     if len(cleaned) < MIN_POLYGON_POINTS:
-        raise ValueError("Drawn shape is too small; right-click and drag a larger area")
+        raise ValueError("Polygon is too small; spread the points farther apart")
     if len(cleaned) > MAX_POLYGON_POINTS:
-        raise ValueError(f"Drawn shape has too many points (max {MAX_POLYGON_POINTS})")
+        raise ValueError(f"Polygon has too many points (max {MAX_POLYGON_POINTS})")
 
     lats = [p[0] for p in cleaned]
     lngs = [p[1] for p in cleaned]
     south, north = min(lats), max(lats)
     west, east = min(lngs), max(lngs)
     if north - south < 1e-5 or east - west < 1e-5:
-        raise ValueError("Drawn shape is too small; right-click and drag a larger area")
+        raise ValueError("Polygon is too small; spread the points farther apart")
 
     ring = cleaned + [cleaned[0]]
     return ring, south, west, north, east
@@ -138,7 +138,7 @@ def contains(
 def area_description(shape, radius_m, south=None, west=None, north=None, east=None, polygon=None):
     """Short plain-language label for progress / empty-result messages."""
     if shape == AREA_POLYGON and polygon:
-        return f"drawn area (~{_fmt(radius_m)} across)"
+        return f"polygon (~{_fmt(radius_m)} across)"
     if shape == AREA_RECTANGLE and None not in (south, west, north, east):
         height = distance_m(south, west, north, west)
         width = distance_m(south, west, south, east)

@@ -45,7 +45,7 @@
           <span class="step-number">1</span>
           <div>
             <div class="section-title">Where should we look?</div>
-            <p class="section-hint">Choose circle, rectangle, or freehand draw. For rectangle and draw, right-click-drag to shape the area; left-drag still moves the map.</p>
+            <p class="section-hint">Choose circle, rectangle, or polygon. For rectangle, right-click-drag to shape the area. For polygon, click to place points. Left-drag still moves the map.</p>
           </div>
         </div>
 
@@ -58,7 +58,7 @@
               <i class="bi bi-square"></i> Rectangle
             </button>
             <button type="button" class="btn btn-sm btn-outline-primary" id="shape-polygon" data-shape="polygon">
-              <i class="bi bi-pencil"></i> Draw
+              <i class="bi bi-pentagon"></i> Polygon
             </button>
           </div>
           <div class="position-relative flex-grow-1" style="min-width: 220px">
@@ -103,13 +103,21 @@
           </div>
           <div class="col-md-6 d-none" id="polygon-controls">
             <div class="small text-body-secondary mb-1">
-              Right-click and drag to sketch a shape · left-drag to move the map
+              Click to place points · click the first point (or Close) to finish · left-drag to move
               <i class="bi bi-question-circle help-icon" data-bs-toggle="tooltip"
-                 title="Only businesses inside your drawn shape are collected. Right-drag again, or use Redraw, to change it."></i>
+                 title="Only businesses inside your polygon are collected. Place at least 3 points, then close the shape. Use Clear to start over."></i>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="redraw-polygon" disabled>
-              <i class="bi bi-arrow-counterclockwise"></i> Redraw shape
-            </button>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="undo-polygon-point" disabled>
+                <i class="bi bi-arrow-left"></i> Undo point
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary" id="close-polygon" disabled>
+                <i class="bi bi-check2"></i> Close polygon
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="redraw-polygon" disabled>
+                <i class="bi bi-arrow-counterclockwise"></i> Clear polygon
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -47,12 +47,26 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 const marker = L.marker(TBILISI, { draggable: true });
 const circle = L.circle(TBILISI, { radius: 1000, ...AREA_STYLE });
+const VERTEX_STYLE = {
+  radius: 6,
+  color: "#4f46e5",
+  weight: 2,
+  fillColor: "#ffffff",
+  fillOpacity: 1,
+  interactive: false,
+};
+const FIRST_VERTEX_STYLE = { ...VERTEX_STYLE, radius: 8, fillColor: "#4f46e5", fillOpacity: 0.85 };
+const CLOSE_VERTEX_PX = 14;
+const MIN_POLYGON_SPAN_M = 80;
+
 let rectangle = null;
 let polygonLayer = null;
 let draftRect = null;
 let draftLine = null;
+let draftVertices = []; // LatLng[] while placing polygon points
+let vertexMarkers = [];
 let drawStart = null;
-let freehandPoints = null;
+let polygonClickTimer = null;
 const radiusInput = document.getElementById("radius-input");
 const locationLabel = document.getElementById("location-label");
 const circleControls = document.getElementById("circle-controls");
@@ -60,6 +74,8 @@ const rectangleControls = document.getElementById("rectangle-controls");
 const polygonControls = document.getElementById("polygon-controls");
 const redrawRectangleBtn = document.getElementById("redraw-rectangle");
 const redrawPolygonBtn = document.getElementById("redraw-polygon");
+const undoPolygonPointBtn = document.getElementById("undo-polygon-point");
+const closePolygonBtn = document.getElementById("close-polygon");
 const mapEl = document.getElementById("search-map");
 
 function radiusMeters() {
@@ -117,17 +133,110 @@ function clearRectangleOverlay() {
   mapEl.classList.remove("is-drawing");
 }
 
+function clearVertexMarkers() {
+  vertexMarkers.forEach((m) => map.removeLayer(m));
+  vertexMarkers = [];
+}
+
+function clearPolygonDraft() {
+  draftVertices = [];
+  clearVertexMarkers();
+  if (draftLine) {
+    map.removeLayer(draftLine);
+    draftLine = null;
+  }
+  mapEl.classList.remove("is-drawing");
+  syncPolygonDraftButtons();
+}
+
 function clearPolygonOverlay() {
   if (polygonLayer) {
     map.removeLayer(polygonLayer);
     polygonLayer = null;
   }
-  if (draftLine) {
-    map.removeLayer(draftLine);
-    draftLine = null;
+  clearPolygonDraft();
+}
+
+function syncPolygonDraftButtons() {
+  const drafting = state.shape === "polygon" && !state.polygon;
+  const n = draftVertices.length;
+  undoPolygonPointBtn.disabled = !(drafting && n > 0);
+  closePolygonBtn.disabled = !(drafting && n >= 3);
+  redrawPolygonBtn.disabled = !(state.polygon || n > 0);
+  mapEl.classList.toggle("is-drawing", drafting);
+  map.doubleClickZoom[drafting ? "disable" : "enable"]();
+}
+
+function polygonHint(n = draftVertices.length) {
+  if (n === 0) return "Click the map to place the first polygon point";
+  if (n === 1) return "Click to place the next point (1 point so far)";
+  if (n === 2) return "Click to place a third point to form a polygon";
+  return `${n} points · click the first point, double-click, or Close to finish`;
+}
+
+function ringFromVertices(vertices) {
+  if (vertices.length < 3) return null;
+  const ring = vertices.map((p) => [p.lat, p.lng]);
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  if (first[0] !== last[0] || first[1] !== last[1]) ring.push([first[0], first[1]]);
+  return ring;
+}
+
+function isNearFirstVertex(latlng) {
+  if (draftVertices.length < 3) return false;
+  const firstPx = map.latLngToContainerPoint(draftVertices[0]);
+  const clickPx = map.latLngToContainerPoint(latlng);
+  return firstPx.distanceTo(clickPx) <= CLOSE_VERTEX_PX;
+}
+
+function refreshPolygonDraftLayer() {
+  clearVertexMarkers();
+  draftVertices.forEach((ll, i) => {
+    const style = i === 0 && draftVertices.length >= 3 ? FIRST_VERTEX_STYLE : VERTEX_STYLE;
+    vertexMarkers.push(L.circleMarker(ll, style).addTo(map));
+  });
+  if (draftLine) map.removeLayer(draftLine);
+  draftLine = null;
+  if (draftVertices.length >= 2) {
+    draftLine = L.polyline(draftVertices, { ...AREA_STYLE, dashArray: "6 4", fill: false }).addTo(map);
   }
-  freehandPoints = null;
-  mapEl.classList.remove("is-drawing");
+  locationLabel.textContent = polygonHint();
+  state.label = "";
+  syncPolygonDraftButtons();
+  updateSteps();
+}
+
+function addPolygonVertex(latlng) {
+  if (state.polygon) return;
+  if (isNearFirstVertex(latlng)) {
+    finishPolygonFromDraft();
+    return;
+  }
+  draftVertices.push(latlng);
+  refreshPolygonDraftLayer();
+}
+
+function undoPolygonVertex() {
+  if (!draftVertices.length || state.polygon) return;
+  draftVertices.pop();
+  refreshPolygonDraftLayer();
+  if (!draftVertices.length) locationLabel.textContent = polygonHint(0);
+}
+
+function finishPolygonFromDraft() {
+  const ring = ringFromVertices(draftVertices);
+  if (!ring) {
+    toast("Place at least 3 points to close the polygon", "danger");
+    return;
+  }
+  if (approxRectSize(boundsFromRing(ring)) < MIN_POLYGON_SPAN_M) {
+    toast("Polygon is too small; spread the points farther apart", "danger");
+    return;
+  }
+  clearPolygonDraft();
+  setPolygonRing(ring, null, { fit: false });
+  reverseLabel(state.point.lat, state.point.lng, () => Boolean(state.polygon));
 }
 
 function clearDrawnOverlays() {
@@ -139,33 +248,6 @@ function approxRectSize(bounds) {
   const height = Math.abs(bounds.north - bounds.south) * 111_320;
   const width = Math.abs(bounds.east - bounds.west) * 111_320 * Math.cos((((bounds.south + bounds.north) / 2) * Math.PI) / 180);
   return Math.round(Math.max(height, width));
-}
-
-function latLngDistanceM(a, b) {
-  const dLat = (a.lat - b.lat) * 111_320;
-  const dLng = (a.lng - b.lng) * 111_320 * Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot(dLat, dLng);
-}
-
-function simplifyLatLngs(latlngs, minMeters = 18) {
-  if (!latlngs.length) return [];
-  const out = [latlngs[0]];
-  for (let i = 1; i < latlngs.length; i++) {
-    if (latLngDistanceM(out[out.length - 1], latlngs[i]) >= minMeters) out.push(latlngs[i]);
-  }
-  const last = latlngs[latlngs.length - 1];
-  if (out.length && latLngDistanceM(out[out.length - 1], last) > 1) out.push(last);
-  return out;
-}
-
-function ringFromLatLngs(latlngs) {
-  const simplified = simplifyLatLngs(latlngs);
-  if (simplified.length < 3) return null;
-  const ring = simplified.map((p) => [p.lat, p.lng]);
-  const first = ring[0];
-  const last = ring[ring.length - 1];
-  if (first[0] !== last[0] || first[1] !== last[1]) ring.push([first[0], first[1]]);
-  return ring;
 }
 
 function boundsFromRing(ring) {
@@ -199,11 +281,12 @@ function setPolygonRing(ring, label = null, { fit = true } = {}) {
   state.point = { lat: (box.south + box.north) / 2, lng: (box.west + box.east) / 2 };
   clearCircleOverlay();
   clearRectangleOverlay();
+  clearPolygonDraft();
   if (polygonLayer) map.removeLayer(polygonLayer);
   polygonLayer = L.polygon(ring.map(([lat, lng]) => [lat, lng]), AREA_STYLE).addTo(map);
   if (fit) map.fitBounds(polygonLayer.getBounds(), { padding: [24, 24] });
-  redrawPolygonBtn.disabled = false;
-  state.label = label || `Drawn area · ${formatDistance(approxRectSize(box))}`;
+  syncPolygonDraftButtons();
+  state.label = label || `Polygon · ${formatDistance(approxRectSize(box))}`;
   locationLabel.textContent = state.label;
   updateSteps();
 }
@@ -215,14 +298,14 @@ async function setPoint(lat, lng, label = null, { fit = true } = {}) {
     return;
   }
   if (state.shape === "polygon") {
-    // Keep map centred for drawing; don't invent a shape from a single point.
+    // Keep map centred for placing points; don't invent a shape from a single point.
     state.point = { lat, lng };
     map.setView([lat, lng], Math.max(map.getZoom(), 14));
     if (label) {
       state.label = label;
-      locationLabel.textContent = label;
+      locationLabel.textContent = state.polygon ? label : `${label} · ${polygonHint()}`;
     } else if (!state.polygon) {
-      locationLabel.textContent = "Right-click and drag to draw a shape";
+      locationLabel.textContent = polygonHint();
       state.label = "";
     }
     updateSteps();
@@ -250,7 +333,11 @@ async function reverseLabel(lat, lng, stillCurrent) {
     const place = await api(`/geocode/reverse?lat=${lat}&lng=${lng}`);
     if (!stillCurrent()) return;
     state.label = shortName(place.display_name);
-    locationLabel.textContent = state.label;
+    if (state.shape === "polygon" && !state.polygon) {
+      locationLabel.textContent = `${state.label} · ${polygonHint()}`;
+    } else {
+      locationLabel.textContent = state.label;
+    }
     updateSteps();
   } catch {
     // Keep coordinates / size as the label.
@@ -267,6 +354,7 @@ function syncShapeUi() {
   rectangleControls.classList.toggle("d-none", state.shape !== "rectangle");
   polygonControls.classList.toggle("d-none", state.shape !== "polygon");
   mapEl.classList.toggle("is-drawing", false);
+  if (state.shape !== "polygon") map.doubleClickZoom.enable();
 
   if (state.shape === "circle") {
     clearDrawnOverlays();
@@ -292,12 +380,14 @@ function syncShapeUi() {
     if (state.polygon) {
       if (polygonLayer) map.removeLayer(polygonLayer);
       polygonLayer = L.polygon(state.polygon.map(([lat, lng]) => [lat, lng]), AREA_STYLE).addTo(map);
-      redrawPolygonBtn.disabled = false;
+      clearPolygonDraft();
+    } else if (draftVertices.length) {
+      refreshPolygonDraftLayer();
     } else {
-      redrawPolygonBtn.disabled = true;
-      locationLabel.textContent = "Right-click and drag to draw a shape";
+      locationLabel.textContent = polygonHint(0);
       state.label = "";
     }
+    syncPolygonDraftButtons();
   }
   updateSteps();
 }
@@ -327,9 +417,12 @@ function setShape(shape) {
   } else if (shape === "polygon" && prev !== "polygon") {
     state.bounds = null;
     clearRectangleOverlay();
+    if (!state.polygon) clearPolygonDraft();
   } else if (shape === "rectangle" && prev === "polygon") {
     state.polygon = null;
     clearPolygonOverlay();
+  } else if (shape !== "polygon" && prev === "polygon") {
+    clearPolygonDraft();
   }
   syncShapeUi();
 }
@@ -347,53 +440,64 @@ redrawRectangleBtn.addEventListener("click", () => {
   updateSteps();
 });
 
-redrawPolygonBtn.addEventListener("click", () => {
+function resetPolygonPlacement() {
   state.polygon = null;
-  clearPolygonOverlay();
-  locationLabel.textContent = "Right-click and drag to draw a shape";
+  if (polygonLayer) {
+    map.removeLayer(polygonLayer);
+    polygonLayer = null;
+  }
+  clearPolygonDraft();
+  locationLabel.textContent = polygonHint(0);
   state.label = "";
-  redrawPolygonBtn.disabled = true;
+  syncPolygonDraftButtons();
   updateSteps();
-});
+}
+
+redrawPolygonBtn.addEventListener("click", resetPolygonPlacement);
+undoPolygonPointBtn.addEventListener("click", undoPolygonVertex);
+closePolygonBtn.addEventListener("click", finishPolygonFromDraft);
 
 map.on("click", (e) => {
-  if (state.shape !== "circle" || drawStart || freehandPoints) return;
-  setPoint(e.latlng.lat, e.latlng.lng, null, { fit: false });
+  if (drawStart) return;
+  if (state.shape === "circle") {
+    setPoint(e.latlng.lat, e.latlng.lng, null, { fit: false });
+    return;
+  }
+  if (state.shape !== "polygon" || state.polygon) return;
+  // Debounce so a double-click finishes without placing an extra point.
+  clearTimeout(polygonClickTimer);
+  const latlng = e.latlng;
+  polygonClickTimer = setTimeout(() => addPolygonVertex(latlng), 220);
 });
+
+map.on("dblclick", (e) => {
+  if (state.shape !== "polygon" || state.polygon) return;
+  clearTimeout(polygonClickTimer);
+  L.DomEvent.preventDefault(e);
+  L.DomEvent.stop(e);
+  if (draftVertices.length >= 3) finishPolygonFromDraft();
+  else toast("Place at least 3 points to close the polygon", "danger");
+});
+
 marker.on("dragend", () => {
   const { lat, lng } = marker.getLatLng();
   setPoint(lat, lng, null, { fit: false });
 });
 
-// Left-drag pans. Right-drag draws rectangle or freehand polygon.
+// Left-drag pans. Right-drag draws a rectangle.
 map.on("mousedown", (e) => {
   if (e.originalEvent.button !== 2) return;
-  if (state.shape === "rectangle") {
-    drawStart = e.latlng;
-    mapEl.classList.add("is-drawing");
-    if (draftRect) map.removeLayer(draftRect);
-    draftRect = L.rectangle(L.latLngBounds(drawStart, drawStart), { ...AREA_STYLE, dashArray: "6 4" }).addTo(map);
-    L.DomEvent.preventDefault(e.originalEvent);
-  } else if (state.shape === "polygon") {
-    freehandPoints = [e.latlng];
-    mapEl.classList.add("is-drawing");
-    if (draftLine) map.removeLayer(draftLine);
-    draftLine = L.polyline(freehandPoints, { ...AREA_STYLE, dashArray: "6 4", fill: false }).addTo(map);
-    L.DomEvent.preventDefault(e.originalEvent);
-  }
+  if (state.shape !== "rectangle") return;
+  drawStart = e.latlng;
+  mapEl.classList.add("is-drawing");
+  if (draftRect) map.removeLayer(draftRect);
+  draftRect = L.rectangle(L.latLngBounds(drawStart, drawStart), { ...AREA_STYLE, dashArray: "6 4" }).addTo(map);
+  L.DomEvent.preventDefault(e.originalEvent);
 });
 
 map.on("mousemove", (e) => {
   if (drawStart && draftRect) {
     draftRect.setBounds(L.latLngBounds(drawStart, e.latlng));
-    return;
-  }
-  if (freehandPoints && draftLine) {
-    const last = freehandPoints[freehandPoints.length - 1];
-    if (latLngDistanceM(last, e.latlng) >= 8) {
-      freehandPoints.push(e.latlng);
-      draftLine.setLatLngs(freehandPoints);
-    }
   }
 });
 
@@ -425,38 +529,16 @@ function finishRectDraw(endLatLng) {
   reverseLabel(state.point.lat, state.point.lng, () => Boolean(state.bounds));
 }
 
-function finishPolygonDraw(endLatLng) {
-  if (!freehandPoints) return;
-  const points = freehandPoints;
-  freehandPoints = null;
-  mapEl.classList.remove("is-drawing");
-  if (draftLine) {
-    map.removeLayer(draftLine);
-    draftLine = null;
-  }
-  if (endLatLng) points.push(endLatLng);
-  const ring = ringFromLatLngs(points);
-  if (!ring || approxRectSize(boundsFromRing(ring)) < 80) {
-    toast("Right-click and drag a larger shape", "danger");
-    updateSteps();
-    return;
-  }
-  setPolygonRing(ring, null, { fit: false });
-  reverseLabel(state.point.lat, state.point.lng, () => Boolean(state.polygon));
-}
-
 map.on("mouseup", (e) => {
   if (e.originalEvent.button !== 2) return;
   if (drawStart) finishRectDraw(e.latlng);
-  else if (freehandPoints) finishPolygonDraw(e.latlng);
 });
 document.addEventListener("mouseup", (e) => {
   if (e.button !== 2) return;
   if (drawStart) finishRectDraw(null);
-  else if (freehandPoints) finishPolygonDraw(null);
 });
 mapEl.addEventListener("contextmenu", (e) => {
-  if (state.shape === "rectangle" || state.shape === "polygon") e.preventDefault();
+  if (state.shape === "rectangle") e.preventDefault();
 });
 
 radiusInput.addEventListener("input", () => {
@@ -679,7 +761,7 @@ function estimateMinutes() {
 
 function areaSummaryLine() {
   if (state.shape === "polygon" && state.polygon) {
-    return `<div class="mb-1"><i class="bi bi-pencil text-body-secondary"></i> Inside a drawn shape around <strong>${esc(state.label)}</strong> (~${formatDistance(approxRectSize(boundsFromRing(state.polygon)))} across)</div>`;
+    return `<div class="mb-1"><i class="bi bi-pentagon text-body-secondary"></i> Inside a polygon around <strong>${esc(state.label)}</strong> (~${formatDistance(approxRectSize(boundsFromRing(state.polygon)))} across)</div>`;
   }
   if (state.shape === "rectangle" && state.bounds) {
     return `<div class="mb-1"><i class="bi bi-square text-body-secondary"></i> Inside a rectangle around <strong>${esc(state.label)}</strong> (~${formatDistance(approxRectSize(state.bounds))} across)</div>`;
@@ -699,7 +781,7 @@ function updateSteps() {
     const needArea = state.shape === "rectangle"
       ? "draw a rectangle on the map (step 1)"
       : state.shape === "polygon"
-        ? "draw a shape on the map (step 1)"
+        ? "place polygon points on the map and close the shape (step 1)"
         : "pick an area on the map (step 1)";
     const missing = [!ready && needArea, !hasTypes && "choose at least one business type (step 2)"]
       .filter(Boolean)
@@ -813,7 +895,7 @@ function jobItem(job) {
     ? ` · <span data-bs-toggle="tooltip" title="Only businesses within these Google rating / review caps were kept"><i class="bi bi-credit-card-2-front"></i> NFC ≤${job.max_rating ?? "any"}★ / ≤${job.max_reviews ?? "any"} reviews</span>`
     : "";
   const areaSize = job.area_shape === "polygon"
-    ? `<span data-bs-toggle="tooltip" title="Only businesses inside the freehand drawn shape were kept"><i class="bi bi-pencil"></i> drawn area</span>`
+    ? `<span data-bs-toggle="tooltip" title="Only businesses inside the polygon were kept"><i class="bi bi-pentagon"></i> polygon</span>`
     : job.area_shape === "rectangle"
       ? `<span data-bs-toggle="tooltip" title="Only businesses inside the drawn rectangle were kept"><i class="bi bi-square"></i> rectangle</span>`
       : formatDistance(job.radius_m);
